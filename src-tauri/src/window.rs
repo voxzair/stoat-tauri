@@ -94,12 +94,19 @@ pub fn create(app: &AppHandle, config: &Config, init_script: String) -> tauri::R
     // for navigator.mediaDevices/getUserMedia).
     #[cfg(target_os = "linux")]
     {
-        use webkit2gtk::{SettingsExt, WebViewExt};
+        use webkit2gtk::{CacheModel, SettingsExt, WebContextExt, WebViewExt};
         window.with_webview(|webview| {
             let webview = webview.inner();
             if let Some(settings) = webview.settings() {
                 settings.set_enable_webrtc(true);
                 settings.set_enable_media_stream(true);
+                // A chat shell doesn't need the back/forward page cache; it
+                // keeps whole remote pages in the WebKitWebProcess heap.
+                settings.set_enable_page_cache(false);
+            }
+            if let Some(ctx) = webview.web_context() {
+                // Chat shell, not a browser: no need for a multi-GB web cache.
+                ctx.set_cache_model(CacheModel::DocumentViewer);
             }
         })?;
     }

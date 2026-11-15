@@ -13,13 +13,17 @@ mod virtual_mic;
 mod window;
 
 fn main() {
-    // WebKitGTK on NVIDIA + native Wayland crashes its DMA-BUF renderer with a
-    // Wayland protocol error ("Gdk-Message: Error 71 dispatching to Wayland
-    // display"). Disable the DMA-BUF renderer so WebKitGTK falls back to a safe
-    // rendering path. Must be set before the webview is created.
+    // DMA-BUF rendering keeps frames in GPU memory and avoids CPU-side copies
+    // (a big win for screen share on NVIDIA). It used to crash WebKitGTK on
+    // NVIDIA + native Wayland ("Gdk-Message: Error 71 dispatching to Wayland
+    // display"); WebKitGTK 2.54 + recent NVIDIA drivers are fine with it, so it
+    // stays enabled unless STOAT_DISABLE_DMABUF is set (opt-out). Must be set
+    // before the webview is created.
     #[cfg(target_os = "linux")]
     unsafe {
-        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+        if std::env::var("STOAT_DISABLE_DMABUF").is_ok() {
+            std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+        }
         // NVIDIA's hardware video decoder reports invalid GStreamer int ranges
         // on some setups; force software decoding.
         std::env::set_var("GST_PLUGIN_FEATURE_RANK", "nvh264dec:0,nvh265dec:0,nvvp8dec:0,nvvp9dec:0");
