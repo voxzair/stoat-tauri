@@ -42,7 +42,7 @@ fn main() {
             let config = config_state.get();
             let desktop_version = handle.package_info().version.to_string();
             let wayland = window::is_wayland();
-            let script = bridge::init_script(&desktop_version, wayland);
+            let script = bridge::init_script(&config, &desktop_version, wayland);
 
             // mark first launch as consumed
             if config.first_launch {
