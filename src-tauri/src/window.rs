@@ -34,34 +34,28 @@ pub fn create(app: &AppHandle, config: &Config, init_script: String) -> tauri::R
     let start_hidden = config.start_minimised_to_tray;
     let app_handle = app.clone();
 
-    // WebView2 (Windows) runs the Edge/Chromium engine. Screen sharing via
-    // getDisplayMedia spikes memory (capture buffers + encoder + compositor),
-    // and wry's default `--disable-features=msWebOOUI,msPdfOOUI,
-    // msSmartScreenProtection` is replaced when additional_browser_args is set,
-    // so we re-apply it and add flags that keep the Chromium footprint lower.
-    // WebView2's documented flag surface is smaller than full Chromium, so
-    // verify the effect in Task Manager (msedgewebview2.exe) and drop anything
-    // that doesn't help. No-op on Linux (WebKitGTK) and macOS (WKWebView).
-    // The capture resolution/frame-rate cap for getDisplayMedia is injected by
-    // bridge.rs (STOAT_SCREEN_SHARE_CAP); flags alone cannot bound 4K capture.
-    // Optional extras can be tried without rebuilding via
-    // STOAT_WEBVIEW_ARGS (e.g. `--disable-gpu` trades CPU for GPU-process RAM,
+    // WebView2 (Windows) runs the Edge/Chromium engine. The screen-share
+    // memory spike is handled in bridge.rs by capping getDisplayMedia
+    // resolution/frame rate (STOAT_SCREEN_SHARE_CAP); browser flags alone
+    // cannot bound 4K capture. The earlier speculative flags
+    // (`--enable-low-end-device-mode`, `--renderer-process-limit=1`,
+    // `--js-flags=--max-old-space-size=512`) barely changed resident memory
+    // and low-end device mode degraded rendering (blurry icons), so they are
+    // gone. Do not add them back without measuring both memory and visual
+    // quality on Windows.
+    // Extra flags can still be tried without rebuilding via STOAT_WEBVIEW_ARGS
+    // (e.g. `--disable-gpu` trades CPU for GPU-process RAM,
     // `--force-device-scale-factor=1` shrinks HiDPI backing stores but blurs UI).
-    let mut browser_args = String::from(
-        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
-         --enable-low-end-device-mode \
-         --renderer-process-limit=1 \
-         --js-flags=--max-old-space-size=512",
-    );
-    if let Ok(extra) = std::env::var("STOAT_WEBVIEW_ARGS") {
-        let extra = extra.trim();
-        if !extra.is_empty() {
-            browser_args.push(' ');
-            browser_args.push_str(extra);
-        }
-    }
+    // Setting additional_browser_args replaces wry's defaults (including
+    // autoplay/proxy handling), so re-apply the wry default disable-features
+    // list when extra args are used.
+    let extra_args = std::env::var("STOAT_WEBVIEW_ARGS").ok();
+    let extra_args = extra_args
+        .as_deref()
+        .map(str::trim)
+        .filter(|args| !args.is_empty());
 
-    let window = WebviewWindowBuilder::new(
+    let mut builder = WebviewWindowBuilder::new(
         app,
         "main",
         WebviewUrl::External(app_url().parse().expect("valid URL")),
@@ -75,8 +69,16 @@ pub fn create(app: &AppHandle, config: &Config, init_script: String) -> tauri::R
     .decorations(if is_macos { true } else { !config.custom_frame })
     .visible(!start_hidden)
     .icon(include_image!("icons/icon.png"))?
-    .initialization_script(&init_script)
-    .additional_browser_args(&browser_args)
+    .initialization_script(&init_script);
+
+    if let Some(extra) = extra_args {
+        let browser_args = format!(
+            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection {extra}"
+        );
+        builder = builder.additional_browser_args(&browser_args);
+    }
+
+    let window = builder
     // Open links that request a new window (target=_blank / window.open) in the
     // default browser instead of spawning a webview popup, matching Electron.
     .on_new_window(move |url, _features| {
