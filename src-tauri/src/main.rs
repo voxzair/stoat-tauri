@@ -8,6 +8,8 @@ mod bridge;
 mod config;
 mod rpc;
 mod tray;
+#[cfg(target_os = "windows")]
+mod updater;
 #[cfg(target_os = "linux")]
 mod virtual_mic;
 mod window;
@@ -35,6 +37,7 @@ fn main() {
         }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let handle = app.handle();
 
@@ -56,6 +59,9 @@ fn main() {
 
             window::create(handle, &config, script)?;
             tray::init(handle)?;
+
+            #[cfg(target_os = "windows")]
+            updater::spawn(handle.clone());
 
             if config.discord_rpc {
                 rpc::init();
