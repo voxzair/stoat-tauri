@@ -49,6 +49,22 @@ pub fn create(app: &AppHandle, config: &Config, init_script: String) -> tauri::R
     .visible(!start_hidden)
     .icon(include_image!("icons/icon.png"))?
     .initialization_script(&init_script)
+    // WebView2 (Windows) runs the Edge/Chromium engine. Screen sharing via
+    // getDisplayMedia spikes memory (capture buffers + encoder + compositor),
+    // and wry's default `--disable-features=msWebOOUI,msPdfOOUI,
+    // msSmartScreenProtection` is replaced when additional_browser_args is set,
+    // so we re-apply it and add flags that keep the Chromium footprint lower.
+    // WebView2's documented flag surface is smaller than full Chromium, so
+    // verify the effect in Task Manager (msedgewebview2.exe) and drop anything
+    // that doesn't help. No-op on Linux (WebKitGTK) and macOS (WKWebView).
+    // Optional (trade CPU for GPU-process RAM): add `--disable-gpu`.
+    // Optional (HiDPI displays, slightly blurry UI): add `--force-device-scale-factor=1`.
+    .additional_browser_args(
+        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
+         --enable-low-end-device-mode \
+         --renderer-process-limit=1 \
+         --js-flags=--max-old-space-size=512",
+    )
     // Open links that request a new window (target=_blank / window.open) in the
     // default browser instead of spawning a webview popup, matching Electron.
     .on_new_window(move |url, _features| {
