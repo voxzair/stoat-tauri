@@ -9,9 +9,11 @@ fn toggle_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         if window.is_visible().unwrap_or(false) {
             let _ = window.hide();
+            crate::window::set_background_mode(&window, true);
         } else {
             let _ = window.show();
             let _ = window.set_focus();
+            crate::window::set_background_mode(&window, false);
         }
     }
 }

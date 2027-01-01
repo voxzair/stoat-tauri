@@ -26,8 +26,43 @@ pub fn focus_main(app: &AppHandle) {
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
+        set_background_mode(&window, false);
     }
 }
+
+/// Asks WebView2 to lower its memory target while the window is hidden or
+/// minimised, and restores normal usage when it is visible again.
+///
+/// Unlike TrySuspend, MemoryUsageTargetLevel::Low keeps scripts running and
+/// network/voice connections alive: no messages are dropped while the chat is
+/// in the tray. It is a best-effort hint (WebView2 may page out parts of the
+/// browser processes). Requires WebView2 Runtime 114+ (ICoreWebView2_19);
+/// on older runtimes the cast fails and the call is a no-op.
+#[cfg(target_os = "windows")]
+pub fn set_background_mode(window: &WebviewWindow, inactive: bool) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+    };
+    use windows_core::Interface;
+
+    let level = if inactive {
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+    } else {
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+    };
+    let _ = window.with_webview(move |webview| {
+        let controller = webview.controller();
+        let _ = (|| -> windows_core::Result<()> {
+            let core = unsafe { controller.CoreWebView2()? };
+            let core: ICoreWebView2_19 = core.cast()?;
+            unsafe { core.SetMemoryUsageTargetLevel(level) }
+        })();
+    });
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn set_background_mode(_window: &WebviewWindow, _inactive: bool) {}
 
 pub fn create(app: &AppHandle, config: &Config, init_script: String) -> tauri::Result<WebviewWindow> {
     let is_macos = cfg!(target_os = "macos");
@@ -119,6 +154,10 @@ pub fn create(app: &AppHandle, config: &Config, init_script: String) -> tauri::R
 
     attach_window_events(&window);
 
+    if start_hidden {
+        set_background_mode(&window, true);
+    }
+
     // Enable WebRTC + MediaStream in WebKitGTK (both are disabled by default
     // there; LiveKit voice needs WebRTC for RTCPeerConnection and MediaStream
     // for navigator.mediaDevices/getUserMedia).
@@ -158,6 +197,7 @@ fn attach_window_events(window: &WebviewWindow) {
                     api.prevent_close();
                     if let Some(w) = app_handle.get_webview_window("main") {
                         let _ = w.hide();
+                        set_background_mode(&w, true);
                     }
                 }
             }
@@ -172,6 +212,14 @@ fn attach_window_events(window: &WebviewWindow) {
                         height: size.height,
                         is_maximised: w.is_maximized().unwrap_or(false),
                     });
+                    let inactive =
+                        w.is_minimized().unwrap_or(false) || !w.is_visible().unwrap_or(true);
+                    set_background_mode(&w, inactive);
+                }
+            }
+            WindowEvent::Focused(true) => {
+                if let Some(w) = app_handle.get_webview_window("main") {
+                    set_background_mode(&w, false);
                 }
             }
             _ => {}
@@ -201,6 +249,7 @@ pub fn get_versions(app: AppHandle) -> Versions {
 #[tauri::command]
 pub fn minimise(window: WebviewWindow) {
     let _ = window.minimize();
+    set_background_mode(&window, true);
 }
 
 #[tauri::command]
